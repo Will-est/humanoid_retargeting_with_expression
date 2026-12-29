@@ -1,0 +1,5 @@
+# Fetched by `python -m retargeting.download`
+weights/
+g1_model/
+
+__pycache__/
