@@ -1,5 +1,7 @@
-# Fetched by `python -m retargeting.download`
+# Fetched by `python -m humanoid_retargeting_with_expression.download`
 weights/
 g1_model/
 
+.venv/
+*.egg-info/
 __pycache__/

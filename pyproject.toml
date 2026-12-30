@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "humanoid-retargeting-with-expression"
+version = "0.1.0"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.11"]
+
+[project.scripts]
+humanoid-retarget = "humanoid_retargeting_with_expression.__main__:main"
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.setuptools]
+packages = [
+    "humanoid_retargeting_with_expression",
+    "humanoid_retargeting_with_expression.tools",
+    "humanoid_retargeting_with_expression.math_physics",
+    "humanoid_retargeting_with_expression.retarget",
+    "humanoid_retargeting_with_expression.scripts",
+]
+package-dir = { humanoid_retargeting_with_expression = "." }
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.package-data]
+humanoid_retargeting_with_expression = ["g1_model/**/*", "weights/*.onnx"]

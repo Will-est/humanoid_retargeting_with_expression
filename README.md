@@ -1,47 +1,159 @@
 # Humanoid Retargeting with Expression
 
-Takes a G1 motion, makes it balanceable without losing its expression, and tracks it with NVIDIA's SONIC controller, in
-simulation or on the real robot. It imports nothing from outside this folder.
+This is my personal repo to translate reference full-body trajectories into feasible full-body actions. 
+
+## Set up and run
+
+### Installation
+From the repository directory, create an environment and install the project:
 
 ```powershell
-git clone https://github.com/Will-est/humanoid_retargeting_with_expression.git retargeting
-python -m pip install -r retargeting\requirements.txt
-python -m retargeting.download                                    # SONIC weights and the G1 model
-python -m retargeting motion.npz --out folder --track --video     # retarget, perform with SONIC, film it
-python -m retargeting motion.npz --out folder --export            # files for the real robot
+# env/package setup stuff
+py -m venv .venv                
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e .
+
+# installing the larger mujuco and SONIC software
+python -m humanoid_retargeting_with_expression.scripts.download
 ```
 
-Clone it into a folder called `retargeting`, because that is the name it is imported by, and run these from the folder that
-contains it.
+The download command places the model and network files in this repository's `g1_model` and `weights` folders.
 
-The input is a `Reference`: a motion at 50 Hz. How you get one is up to you.
+### Running
+To run, pass either a waypoint CSV (described below) or a `Reference` `.npz` file
+([`reference.py`](tools/reference.py)) describing your full-body action:
 
-```python
-from retargeting.reference import Reference
-from retargeting.retarget import retarget
-from retargeting.track import track
+```powershell
+# retargeting a csv
+python -m humanoid_retargeting_with_expression waypoints.csv --out output --export
 
-ref = Reference(joint_pos, root_pos, root_quat)  # (T, 29), (T, 3), (T, 4) with w first
-better = retarget(ref).reference
-result = track(better)  # result.fall_time is None if it stayed up
+# retargeting an npz
+python -m humanoid_retargeting_with_expression motion.npz --out output --apply-sim --video
 ```
 
-| File | |
+- `--export` writes the csv's that get deployed on the robot and checks in simulation if any issues popped up.
+- `--apply-sim` runs the motion with SONIC and MuJoCo physics, and saves the result as `tracked.npz`.
+- `--video` renders an MP4. Without `--apply-sim`, it renders the reference poses directly without physics or SONIC.
+- With both options, the video shows the simulated SONIC performance.
+- `--as-is` to skip retargeting 
+- `--speed 0.n` slows down the motion to n% of the original motion. Note: please put a valid float there
+
+SONIC's weights are under NVIDIA's Open Model License.
+
+## Waypoint CSV input
+
+The CSV contains **key poses**, not one row per simulation frame. Put one complete pose on each row. The importer
+interpolates positions and joint angles linearly, interpolates the root rotation with spherical interpolation, and
+samples the result at 50 Hz.
+
+Required column names are:
+
+```text
+frame,root_x,root_y,root_z,quat_w,quat_x,quat_y,quat_z,
+joint_<HW_JOINTS name> for each of the 29 joints
+```
+
+The joint headers are literal names prefixed with `joint_`, such as `joint_left_hip_pitch`,
+`joint_left_knee`, and `joint_right_wrist_yaw`. Every row must provide every required column. Column order does not
+matter. `HW_JOINTS` in [`reference.py`](tools/reference.py) is the authoritative list and order.
+
+| Columns | Values |
 |---|---|
-| `reference.py` | The motion format, with checks |
-| `retarget.py` | The method, in two stages |
-| `com_plan.py` | Stage 1: a centre-of-mass path that the feet can support |
-| `ik.py` | Stage 2: whole-body inverse kinematics that follows that path |
-| `kinematics.py` | Where the robot's bodies are in a given pose |
-| `sonic.py` | The SONIC controller, ported from NVIDIA's C++ code |
-| `robot.py` | The real robot's motor gains, limits, standing pose and sensor readings |
-| `rotations.py` | Quaternion helpers |
-| `physics_sim.py` | A free-standing G1 that can fall |
-| `track.py` | SONIC performing a reference in simulation |
-| `video.py` | Films a motion |
-| `export.py` | Motion folders for the real robot |
-| `check_export.py` | Rehearses an export in simulation, under our lab's safety limits |
-| `download.py` | Fetches SONIC's weights and the G1 model |
+| `frame` | Whole-number frame index at 50 Hz. The first waypoint must be frame `0`; later frames must increase strictly. The last frame must be at least `14` (15 samples total). |
+| `root_x`, `root_y`, `root_z` | Pelvis position in world coordinates, metres. |
+| `quat_w`, `quat_x`, `quat_y`, `quat_z` | Unit quaternion for pelvis orientation, **wxyz** order. |
+| `joint_<name>` | One joint angle per G1 body joint, in radians. All 29 named columns are required; names follow `HW_JOINTS` in [`reference.py`](tools/reference.py), not a guessed numeric order. |
+| `hand_0` through `hand_13` | Optional hand-joint angles in radians and G1 model order. Include all 14 columns on every row or omit all of them (omitted hands are open). |
 
-By default the torso leans from the hips (`hinge`). SONIC tracks joints and orientation but not position, so motions
-that glide across the floor stay roughly in place. SONIC's weights are under NVIDIA's Open Model License.
+All cells must be finite numbers. The complete example CSV, including all
+required joint columns, is linked in the example-input section below.
+
+## Reference NPZ input
+
+The `.npz` input stores one array sample per frame at 50 Hz. It must include:
+
+| Array | Shape | Values |
+|---|---|---|
+| `joint_pos` | `(T, 29)` | Joint angles in radians, ordered by `HW_JOINTS` in [`reference.py`](tools/reference.py). |
+| `root_pos` | `(T, 3)` | Pelvis position in world coordinates, in metres. |
+| `root_quat` | `(T, 4)` | Unit pelvis quaternions in **wxyz** order. |
+
+`T` must be at least 15. Optional `hands` `(T, 14)` contains hand angles in
+radians and model order. Optional `joint_vel` `(T, 29)` contains joint
+velocities in radians per second. If omitted, hands are open and joint
+velocities are computed when the [`Reference`](tools/reference.py) is loaded.
+
+The example archive linked in the
+[example-input section](#generating-example-inputs) contains all five arrays.
+Its first frame includes:
+
+```text
+root_pos[0] = [0.0, 0.0, 0.8]
+root_quat[0] = [1.0, 0.0, 0.0, 0.0]  # wxyz
+joint_pos[0, HW_JOINTS.index("left_hip_pitch")] = -0.312
+hands[0] = 14 zeros (open hands)
+```
+
+## Generating example inputs
+
+After installing the project, run this from the repository directory:
+
+```powershell
+python examples\generate_example_inputs.py
+```
+
+The [generator script](examples/generate_example_inputs.py) writes the
+[example CSV](examples/example_waypoints.csv) and
+[example NPZ](examples/example_reference.npz) alongside itself. It creates
+the CSV waypoints, loads them through the same parser used by the CLI, then
+saves the sampled motion as NPZ so both files describe the same motion. The
+CSV's first waypoint has frame `0`, root position `[0.0, 0.0, 0.8]` metres,
+identity root quaternion `[1.0, 0.0, 0.0, 0.0]` in wxyz order, and a left hip
+pitch of `-0.312` radians.
+
+## Modules
+
+| File | Purpose |
+|---|---|
+| [`tools/`](tools/) | Reference motions, waypoint input, and robot definitions |
+| [`math_physics/`](math_physics/) | Rotations, G1 kinematics, and MuJoCo simulation |
+| [`retarget/`](retarget/) | Balance-aware retargeting, inverse kinematics, and SONIC tracking |
+| [`scripts/`](scripts/) | Download, export, checking, and video utilities |
+
+Python imports follow these folders, for example
+`humanoid_retargeting_with_expression.tools.reference` and
+`humanoid_retargeting_with_expression.retarget.retarget`. Reinstall the
+editable project after updating an existing checkout:
+
+```powershell
+python -m pip install -e .
+```
+
+## Optional
+
+### Linting
+
+Install the optional development tools and check the Python files:
+
+```powershell
+# installs ruff
+python -m pip install -e ".[dev]"
+
+# runs checker
+python -m ruff check .
+
+# applys safe fixes. You will need to do manual changes for unsafe fixes
+python -m ruff check . --fix
+```
+
+### Tests
+
+The [`tests/`](tests/) folder checks repository behavior, including waypoint
+validation and asset paths. It is for contributors and anyone verifying changes;
+you do not need to put your own input files there.
+
+After installation, run the tests from the repository directory:
+
+```powershell
+python -m unittest discover -s tests -v
+```
